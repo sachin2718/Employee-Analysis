@@ -1,1 +1,88 @@
-/* Dashboard styling is embedded in app.py for a self-contained launch. */
+:root {
+  --ei-primary: #315efb;
+  --ei-ink: #172554;
+  --ei-muted: #64748b;
+  --ei-line: #e2e8f0;
+  --ei-surface: #ffffff;
+  --ei-canvas: #f5f7fb;
+  --ei-success: #168b78;
+  --ei-danger: #d94f5c;
+}
+
+html, body, [class*="css"] {
+  font-family: "Aptos", "Segoe UI", Arial, sans-serif;
+}
+
+.stApp { background: var(--ei-canvas); color: var(--ei-ink); }
+.block-container { max-width: 1440px; padding-top: 2rem; padding-bottom: 3rem; }
+
+.ei-hero {
+  margin-bottom: 1.15rem; padding: 25px 30px; border-radius: 18px;
+  color: #fff; background: linear-gradient(112deg, #172554 0%, #24469a 58%, #315efb 100%);
+  box-shadow: 0 12px 30px rgba(36, 70, 154, .14);
+}
+.ei-eyebrow { color: #c9d6ff; font-size: .68rem; font-weight: 750; letter-spacing: .15em; }
+.ei-hero h1 { margin: 7px 0 3px; color: #fff; font-size: 2rem; font-weight: 780; letter-spacing: -.035em; }
+.ei-hero p { margin: 0; color: #e2eaff; font-size: .92rem; }
+.ei-result-count { margin-top: .4rem; color: var(--ei-ink); font-size: 1rem; }
+.ei-result-count strong { color: var(--ei-primary); font-size: 1.22rem; }
+.ei-result-count span { color: var(--ei-muted); }
+.ei-filter-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-height: 34px; margin: 7px 0 16px; }
+.ei-filter-chip { padding: 5px 10px; border: 1px solid #dbe4ff; border-radius: 999px; color: #29469b; background: #eef2ff; font-size: .74rem; font-weight: 600; }
+.ei-filter-muted { color: var(--ei-muted); font-size: .78rem; }
+
+.ei-kpi-card {
+  min-height: 132px;
+  padding: 19px 21px;
+  border: 1px solid var(--ei-line);
+  border-radius: 16px;
+  background: var(--ei-surface);
+  box-shadow: 0 5px 18px rgba(23, 37, 84, .055);
+  transition: transform .18s ease, box-shadow .18s ease;
+}
+.ei-kpi-card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 12px 25px rgba(23, 37, 84, .11);
+}
+.ei-kpi-top { display: flex; align-items: center; gap: 9px; }
+.ei-kpi-title { color: var(--ei-muted); font-size: .83rem; font-weight: 600; }
+.ei-kpi-icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 9px;
+  color: var(--ei-primary); background: #eef2ff; font-size: 1rem;
+}
+.ei-kpi-value { margin-top: 14px; color: var(--ei-ink); font-size: 1.8rem; font-weight: 750; letter-spacing: -.035em; }
+.ei-kpi-delta { margin-top: 4px; font-size: .77rem; font-weight: 600; }
+.ei-kpi-delta.positive { color: var(--ei-success); }
+.ei-kpi-delta.negative { color: var(--ei-danger); }
+
+.ei-section-header { display: flex; align-items: flex-start; gap: 12px; margin: 1.55rem 0 .9rem; }
+.ei-section-mark { flex: 0 0 4px; height: 42px; border-radius: 5px; background: var(--ei-primary); }
+.ei-section-header h2 { margin: 0; color: var(--ei-ink); font-size: 1.18rem; font-weight: 720; letter-spacing: -.02em; }
+.ei-section-header p { margin: 4px 0 0; color: var(--ei-muted); font-size: .86rem; }
+
+.ei-insight {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 14px 16px; border: 1px solid #cbd7ff; border-radius: 12px;
+  color: #263d83; background: #eef2ff; font-size: .88rem; line-height: 1.5;
+}
+.ei-insight-label { flex: 0 0 auto; color: var(--ei-primary); font-size: .68rem; font-weight: 800; letter-spacing: .1em; }
+
+.ei-dept-hero {
+  margin: .2rem 0 1.25rem; padding: 22px 25px; border: 1px solid #dbe4ff;
+  border-radius: 16px; background: linear-gradient(112deg, #eef2ff 0%, #fff 78%);
+  box-shadow: 0 5px 18px rgba(23, 37, 84, .055);
+}
+.ei-dept-hero-label { color: var(--ei-muted); font-size: .68rem; font-weight: 750; letter-spacing: .12em; }
+.ei-dept-hero-name { margin-top: 5px; color: var(--ei-ink); font-size: 1.55rem; font-weight: 760; letter-spacing: -.03em; }
+.ei-dept-hero-stats { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 9px; color: #475569; font-size: .86rem; }
+.ei-dept-hero-stats strong { color: #29469b; font-size: 1rem; }
+
+[data-testid="stSidebar"] { background: #fff; border-right: 1px solid var(--ei-line); }
+[data-testid="stSidebar"] > div:first-child { padding-top: 1.5rem; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h1,
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h2,
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h3 { color: var(--ei-ink); }
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] { color: #475569; font-weight: 600; }
+
+#MainMenu, footer, [data-testid="stToolbar"], .stAppDeployButton { visibility: hidden; }

@@ -1,4 +1,4 @@
-"""Load employee data from supported local files or an uploaded file."""
+"""Load HR source data and resolve common source column names."""
 
 from __future__ import annotations
 
@@ -23,36 +23,63 @@ COLUMN_ALIASES = {
 }
 
 
+def discover_data_files(directory: str | Path = RAW_DATA_DIR) -> list[Path]:
+    """Return supported source files from a folder, ordered by filename."""
+    folder = Path(directory)
+    return sorted(
+        (path for path in folder.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES),
+        key=lambda path: path.name.lower(),
+    ) if folder.exists() else []
+
+
 def _read_file(source: str | Path | BinaryIO) -> pd.DataFrame:
-    """Read a CSV or Excel source into a dataframe."""
+    """Read a CSV or Excel source into a dataframe without modifying it."""
     name = getattr(source, "name", str(source))
     suffix = Path(name).suffix.lower()
     if suffix == ".csv":
         return pd.read_csv(source)
     if suffix in {".xlsx", ".xls"}:
         return pd.read_excel(source)
-    raise ValueError("Please provide a CSV or Excel (.xlsx/.xls) file.")
+    raise ValueError("Unsupported file type. Provide a CSV or Excel (.xlsx/.xls) file.")
 
 
 def load_employee_data(source: str | Path | BinaryIO | None = None) -> pd.DataFrame:
-    """Load a selected source, or the first supported file in data/raw."""
+    """Load a supplied source or the sole supported file in ``data/raw``.
+
+    If no source is supplied, exactly one CSV/Excel file must be present. This
+    avoids silently profiling the wrong file when several datasets are stored.
+    """
     if source is not None:
         return _read_file(source)
-    files = sorted(p for p in RAW_DATA_DIR.glob("*") if p.is_file() and p.suffix.lower() in SUPPORTED_SUFFIXES)
+    files = discover_data_files()
     if not files:
-        raise FileNotFoundError(f"No CSV or Excel file found in {RAW_DATA_DIR}.")
+        raise FileNotFoundError(
+            f"No CSV or Excel file found in {RAW_DATA_DIR}. Add the HR dataset and retry."
+        )
+    if len(files) > 1:
+        names = ", ".join(path.name for path in files)
+        raise ValueError(
+            f"Found multiple data files in {RAW_DATA_DIR}: {names}. "
+            "Pass the intended file path explicitly to load_employee_data()."
+        )
     return _read_file(files[0])
 
 
 def resolve_columns(columns: list[str]) -> dict[str, str | None]:
-    """Resolve standard field names from config overrides or common aliases."""
-    normalized = {str(col).strip().lower().replace("_", " "): col for col in columns}
+    """Resolve standard HR field names from overrides or common aliases."""
+    normalized = {
+        str(column).strip().lower().replace("_", " "): column for column in columns
+    }
     resolved: dict[str, str | None] = {}
     for standard, configured in COLUMN_NAME_MAPPING.items():
         if configured and configured in columns:
             resolved[standard] = configured
             continue
         aliases = COLUMN_ALIASES.get(standard, [standard.replace("_", " ")])
-        resolved[standard] = next((normalized[a] for a in aliases if a in normalized), None)
-    resolved["name"] = next((normalized[a] for a in COLUMN_ALIASES["name"] if a in normalized), None)
+        resolved[standard] = next(
+            (normalized[alias] for alias in aliases if alias in normalized), None
+        )
+    resolved["name"] = next(
+        (normalized[alias] for alias in COLUMN_ALIASES["name"] if alias in normalized), None
+    )
     return resolved

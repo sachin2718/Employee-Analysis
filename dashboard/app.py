@@ -1,256 +1,715 @@
-"""Streamlit entry point for Employee Insights: HR Analytics Dashboard."""
+"""Main Streamlit shell for the Employee Insights dashboard."""
 
 from __future__ import annotations
 
-import logging
-import sys
+import html
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+from dashboard import theme  # noqa: F401 - registers the Plotly template defaults
+from dashboard.components import format_currency, insight_box, kpi_card, section_header
+from src.dashboard_data import apply_filters, load_data
+from src.metrics import (
+    average_age,
+    average_experience,
+    average_salary,
+    department_avg_salary,
+    department_experience,
+    department_job_roles,
+    employees_by_experience_level,
+    employees_by_department,
+    gender_distribution,
+    highest_salary,
+    lowest_salary,
+    total_departments,
+    total_employees,
+    top_department_by_count,
+)
 
-from src.config import EXPERIENCE_LEVEL_BINS
-from src.clean_data import clean_employee_data
-from src.dashboard_data import apply_filters, prepare_dashboard_data
-from src.load_data import load_employee_data
-from src.metrics import department_summary, summary_metrics, top_employees
+st.set_page_config(
+    page_title="Employee Insights | HR Analytics",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
+st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
 
-st.set_page_config(page_title="Employee Insights | HR Analytics", page_icon="✦", layout="wide", initial_sidebar_state="expanded")
+st.markdown(
+    """
+    <div class="ei-hero">
+      <div class="ei-eyebrow">PEOPLE ANALYTICS</div>
+      <h1>Employee Insights</h1>
+      <p>Explore workforce composition, compensation, experience and retention.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-
-def fmt_number(value: object, decimals: int = 0) -> str:
-    """Format a metric or display a graceful unavailable marker."""
-    if value is None or pd.isna(value):
-        return "—"
-    return f"{value:,.{decimals}f}"
-
-
-def chart_theme(fig: go.Figure, height: int = 320) -> go.Figure:
-    """Apply a consistent light, quiet chart style."""
-    fig.update_layout(
-        height=height, margin=dict(l=10, r=10, t=32, b=10),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter, Segoe UI, sans-serif", color="#334155", size=12),
-        title_font=dict(size=15, color="#172554"), legend_title_text="",
-        hoverlabel=dict(bgcolor="white", font_color="#0f172a"),
-    )
-    fig.update_xaxes(showgrid=False, linecolor="#e2e8f0", zeroline=False)
-    fig.update_yaxes(gridcolor="#edf1f6", zeroline=False)
-    return fig
-
-
-def card(title: str, value: str, caption: str = "") -> None:
-    """Render a small dashboard KPI card."""
-    st.markdown(
-        f'<div class="metric-card"><div class="metric-label">{title}</div>'
-        f'<div class="metric-value">{value}</div><div class="metric-caption">{caption}</div></div>',
-        unsafe_allow_html=True,
-    )
+FILTERS = [
+    ("department", "Department"),
+    ("gender", "Gender"),
+    ("job_role", "Job Role"),
+    ("experience_level", "Experience Level"),
+    ("attrition", "Attrition Status"),
+]
+FILTER_KEYS = {column: f"filter_{column}" for column, _ in FILTERS}
 
 
-def section_title(title: str, subtitle: str) -> None:
-    st.markdown(f'<div class="section-heading"><h2>{title}</h2><p>{subtitle}</p></div>', unsafe_allow_html=True)
+def options_for(frame: pd.DataFrame, column: str) -> list[str]:
+    """Return sorted non-null filter choices as strings."""
+    if column not in frame:
+        return []
+    return sorted(frame[column].dropna().astype(str).unique().tolist(), key=str.casefold)
 
-
-st.markdown("""
-<style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap');
-:root { --ink:#172554; --muted:#64748b; --line:#e8edf4; --blue:#315efb; }
-html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
-.stApp { background:#f5f7fb; }
-.block-container { padding-top:1.6rem; padding-bottom:3rem; max-width:1500px; }
-[data-testid="stSidebar"] { background:#fff; border-right:1px solid var(--line); }
-[data-testid="stSidebar"] > div { padding-top:1.5rem; }
-.hero { background:linear-gradient(115deg,#132653 0%,#24469a 58%,#4b73ed 100%); color:white; padding:30px 34px; border-radius:20px; margin-bottom:24px; box-shadow:0 12px 32px #23439a20; }
-.eyebrow { text-transform:uppercase; letter-spacing:.15em; font-size:.69rem; font-weight:700; opacity:.72; }
-.hero h1 { font:800 2rem 'Manrope',sans-serif; margin:.4rem 0 .3rem; color:white; }
-.hero p { color:#e0e8ff; margin:0; max-width:700px; }
-.section-heading { margin:1.15rem 0 .6rem; }
-.section-heading h2 { color:var(--ink); font:700 1.2rem 'Manrope',sans-serif; margin:0; }
-.section-heading p { color:var(--muted); font-size:.87rem; margin:.18rem 0 0; }
-.metric-card { background:white; padding:18px 20px; border:1px solid var(--line); border-radius:15px; min-height:112px; box-shadow:0 3px 14px #1e293b08; }
-.metric-label { color:#64748b; font-size:.8rem; font-weight:600; }
-.metric-value { font:800 1.65rem 'Manrope',sans-serif; color:#172554; margin:.3rem 0 .14rem; }
-.metric-caption { color:#94a3b8; font-size:.72rem; }
-.panel { background:white; border:1px solid var(--line); border-radius:16px; padding:14px 18px 8px; box-shadow:0 3px 14px #1e293b08; margin-bottom:12px; }
-.small-note { color:#64748b; font-size:.8rem; }
-div[data-testid="stMetric"] { background:white; border:1px solid var(--line); padding:16px; border-radius:14px; }
-hr { border-color:var(--line); }
-</style>
-""", unsafe_allow_html=True)
-
-st.markdown('<div class="hero"><div class="eyebrow">People analytics · Overview</div><h1>Employee Insights</h1><p>A clear view of your workforce, compensation, experience and retention.</p></div>', unsafe_allow_html=True)
 
 with st.sidebar:
-    st.markdown("## Your workforce")
-    st.caption("Choose a source and filter every view in one place.")
-    uploaded = st.file_uploader("Upload employee data", type=["csv", "xlsx", "xls"], help="CSV or Excel. A local file in data/raw/ loads automatically when no file is uploaded.")
+    st.markdown("### Dashboard filters")
+    uploaded = st.file_uploader(
+        "Employee dataset",
+        type=["csv", "xlsx", "xls"],
+        help="Upload a file or place one in data/raw/.",
+    )
     try:
-        raw = load_employee_data(uploaded)
-        cleaned, source_mapping = clean_employee_data(raw)
-        data = prepare_dashboard_data(cleaned)
-        st.success(f"Loaded {len(data):,} employee records")
+        employee_data = load_data(uploaded)
     except (FileNotFoundError, ValueError, OSError) as exc:
-        st.info("Add a CSV or Excel file to data/raw, or upload one here to begin.")
+        employee_data = None
+        st.warning("No employee dataset is ready yet.")
         st.caption(str(exc))
-        st.stop()
 
-    st.markdown("---")
-    selections: dict[str, list[str]] = {}
-    filters = [("department", "Department"), ("gender", "Gender"), ("job_role", "Job role"), ("experience_level", "Experience level"), ("attrition", "Attrition status")]
-    if st.button("Reset filters", use_container_width=True):
-        for field, _ in filters:
-            st.session_state.pop(f"filter_{field}", None)
+    if st.button("Reset Filters", use_container_width=True, disabled=employee_data is None):
+        for key in FILTER_KEYS.values():
+            st.session_state.pop(key, None)
         st.rerun()
-    for field, label in filters:
-        if field in data.columns:
-            options = sorted(data[field].dropna().astype(str).unique().tolist())
-            selections[field] = st.multiselect(label, options, default=[], key=f"filter_{field}", placeholder=f"All {label.lower()}s")
 
-filtered = apply_filters(data, selections)
-metrics = summary_metrics(filtered)
-summary = department_summary(filtered)
+    if employee_data is not None:
+        st.markdown("---")
+        selected_departments = st.multiselect(
+            "Department",
+            options_for(employee_data, "department"),
+            key=FILTER_KEYS["department"],
+            placeholder="All departments",
+        )
 
-if filtered.empty:
-    st.warning("No employees match these filters. Change or reset the filters to see the dashboard.")
+        role_source = employee_data
+        if selected_departments and "department" in employee_data:
+            role_source = employee_data.loc[
+                employee_data["department"].astype("string").isin(selected_departments)
+            ]
+        available_roles = options_for(role_source, "job_role")
+        # Remove stale role selections after a department change.
+        current_roles = st.session_state.get(FILTER_KEYS["job_role"], [])
+        st.session_state[FILTER_KEYS["job_role"]] = [
+            value for value in current_roles if value in available_roles
+        ]
+
+        selected_genders = st.multiselect(
+            "Gender",
+            options_for(employee_data, "gender"),
+            key=FILTER_KEYS["gender"],
+            placeholder="All genders",
+        )
+        selected_roles = st.multiselect(
+            "Job Role",
+            available_roles,
+            key=FILTER_KEYS["job_role"],
+            placeholder="All job roles",
+        )
+        selected_experience = st.multiselect(
+            "Experience Level",
+            options_for(employee_data, "experience_level"),
+            key=FILTER_KEYS["experience_level"],
+            placeholder="All experience levels",
+        )
+        selected_attrition = st.multiselect(
+            "Attrition Status",
+            options_for(employee_data, "attrition"),
+            key=FILTER_KEYS["attrition"],
+            placeholder="All statuses",
+        )
+    else:
+        selected_departments = []
+        selected_genders = []
+        selected_roles = []
+        selected_experience = []
+        selected_attrition = []
+
+if employee_data is None:
+    st.info("Upload a CSV or Excel dataset, or add one to `data/raw/`, to begin exploring employee insights.")
     st.stop()
 
-st.caption(f"Showing **{len(filtered):,}** of **{len(data):,}** employees · All sections respond to the filters above")
-section_title("Employee overview", "The current workforce at a glance")
-kpi_cols = st.columns(5)
-with kpi_cols[0]: card("Total employees", fmt_number(metrics["employees"]), "Filtered population")
-with kpi_cols[1]: card("Average salary", fmt_number(metrics["average_salary"], 0), "Source currency / period")
-with kpi_cols[2]: card("Departments", fmt_number(metrics["departments"]), "In current selection")
-with kpi_cols[3]: card("Average age", fmt_number(metrics["average_age"], 1), "Years")
-with kpi_cols[4]: card("Average experience", fmt_number(metrics["average_experience"], 1), "Years")
+filter_state = {
+    "departments": selected_departments,
+    "genders": selected_genders,
+    "job_roles": selected_roles,
+    "experience_levels": selected_experience,
+    "attrition_status": selected_attrition,
+}
+st.session_state["active_filter_state"] = filter_state
 
-col_a, col_b = st.columns([1, 1.3])
-with col_a:
-    with st.container(border=True):
-        st.markdown("**Gender distribution**")
-        if "gender" in filtered:
-            counts = filtered["gender"].fillna("Not recorded").value_counts().rename_axis("Gender").reset_index(name="Employees")
-            fig = px.pie(counts, names="Gender", values="Employees", hole=.64, color_discrete_sequence=["#315efb", "#44b8a5", "#9b8afb", "#f3a65d", "#b8c2d3"])
-            fig.update_traces(textposition="inside", textinfo="percent", marker=dict(line=dict(color="white", width=3)))
-            st.plotly_chart(chart_theme(fig, 300), use_container_width=True)
+# Compute this once. Every tab below receives this exact filtered dataframe.
+filtered_df = apply_filters(
+    employee_data,
+    departments=filter_state["departments"],
+    genders=filter_state["genders"],
+    job_roles=filter_state["job_roles"],
+    experience_levels=filter_state["experience_levels"],
+    attrition_status=filter_state["attrition_status"],
+)
+st.session_state["filtered_employee_data"] = filtered_df
+
+st.markdown(
+    f'<div class="ei-result-count"><strong>{len(filtered_df):,}</strong> matching employees '
+    f'<span>of {len(employee_data):,}</span></div>',
+    unsafe_allow_html=True,
+)
+
+active_filters = []
+for column, label in FILTERS:
+    values = filter_state[{
+        "department": "departments",
+        "gender": "genders",
+        "job_role": "job_roles",
+        "experience_level": "experience_levels",
+        "attrition": "attrition_status",
+    }[column]]
+    active_filters.extend(f"<span class='ei-filter-chip'>{html.escape(label)}: {html.escape(value)}</span>" for value in values)
+if active_filters:
+    st.markdown('<div class="ei-filter-row">' + "".join(active_filters) + "</div>", unsafe_allow_html=True)
+else:
+    st.markdown('<div class="ei-filter-row"><span class="ei-filter-muted">All filters · no restrictions</span></div>', unsafe_allow_html=True)
+
+if filtered_df.empty:
+    st.warning("No employees match these filters. Try changing a selection or use Reset Filters.")
+
+tab_overview, tab_departments, tab_salary, tab_experience, tab_attrition = st.tabs(
+    ["Overview", "Departments", "Salary", "Experience", "Attrition"]
+)
+
+with tab_overview:
+    section_header("Overview", "A high-level snapshot of the selected employee group.")
+    metric_values = [
+        ("Total Employees", f"{total_employees(filtered_df):,}", "👥"),
+        ("Average Salary", format_currency(average_salary(filtered_df), decimals=0), "💰"),
+        ("Total Departments", f"{total_departments(filtered_df):,}", "🏢"),
+        ("Average Employee Age", f"{average_age(filtered_df):.1f}" if average_age(filtered_df) is not None else "—", "🎂"),
+    ]
+    kpi_columns = st.columns(4)
+    for column, (label, value, icon) in zip(kpi_columns, metric_values):
+        with column:
+            kpi_card(label, value, icon=icon)
+
+    section_header("Gender Distribution", "Share of employees by recorded gender.")
+    gender_col, age_col = st.columns([1, 1.15], gap="large")
+    gender_counts = gender_distribution(filtered_df)
+    with gender_col:
+        chart_col, count_col = st.columns([1.15, 0.85], gap="small")
+        if not gender_counts.empty:
+            labels = gender_counts["gender"].astype(str).tolist()
+            colors = [theme.GENDER_COLORS.get(label, theme.GENDER_COLORS["Unknown"]) for label in labels]
+            with chart_col:
+                gender_chart = go.Figure(go.Pie(
+                    labels=labels,
+                    values=gender_counts["employees"],
+                    hole=0.62,
+                    sort=False,
+                    marker={"colors": colors, "line": {"color": "#FFFFFF", "width": 3}},
+                    texttemplate="%{percent}",
+                    textposition="outside",
+                    textfont={"size": 12},
+                    hovertemplate="%{label}: %{value:,} (%{percent})<extra></extra>",
+                ))
+                gender_chart.update_layout(
+                    showlegend=True,
+                    legend={"orientation": "h", "y": -0.12, "x": 0.5, "xanchor": "center"},
+                    margin={"l": 8, "r": 8, "t": 15, "b": 28},
+                    height=300,
+                )
+                st.plotly_chart(gender_chart, use_container_width=True, config={"displayModeBar": False})
+            with count_col:
+                st.markdown("**Employee counts**")
+                st.dataframe(
+                    gender_counts[["gender", "employees"]].rename(columns={"gender": "Gender", "employees": "Count"}),
+                    hide_index=True,
+                    use_container_width=True,
+                    height=min(300, 42 + 36 * len(gender_counts)),
+                )
         else:
-            st.info("Gender column not found in the source.")
-with col_b:
-    with st.container(border=True):
-        st.markdown("**Employees by department**")
-        if not summary.empty:
-            fig = px.bar(summary.sort_values("employees"), x="employees", y="department", orientation="h", color="employees", color_continuous_scale=["#b9c8ff", "#315efb"], labels={"employees": "Employees", "department": "Department"})
-            st.plotly_chart(chart_theme(fig, 300), use_container_width=True)
-            if "employees" in summary:
-                leader = summary.loc[summary["employees"].idxmax()]
-                st.markdown(f'<span class="small-note">Largest department: <b>{leader["department"]}</b> · {int(leader["employees"]):,} employees</span>', unsafe_allow_html=True)
+            chart_col.info("Gender data is not available for this selection.")
+
+    with age_col:
+        st.markdown("**Age distribution**")
+        ages = pd.to_numeric(filtered_df["age"], errors="coerce").dropna() if "age" in filtered_df else pd.Series(dtype=float)
+        mean_age = float(ages.mean()) if not ages.empty else None
+        if not ages.empty:
+            age_chart = go.Figure(go.Histogram(
+                x=ages,
+                xbins={"size": 5},
+                marker={"color": theme.PRIMARY, "line": {"color": "#FFFFFF", "width": 1}},
+                hovertemplate="Age %{x}<br>Employees: %{y}<extra></extra>",
+            ))
+            age_chart.update_layout(
+                xaxis_title="Age (years)",
+                yaxis_title="Employees",
+                bargap=0.12,
+                height=300,
+                margin={"l": 12, "r": 12, "t": 15, "b": 12},
+            )
+            age_chart.update_xaxes(dtick=5)
+            if mean_age is not None:
+                age_chart.add_vline(
+                    x=mean_age,
+                    line_dash="dash",
+                    line_color=theme.DANGER,
+                    line_width=2,
+                    annotation_text=f"Average {mean_age:.1f}",
+                    annotation_position="top",
+                    annotation_font_color=theme.DANGER,
+                )
+            st.plotly_chart(age_chart, use_container_width=True, config={"displayModeBar": False})
         else:
-            st.info("Department column not found in the source.")
+            st.info("Age data is not available for this selection.")
 
-st.markdown("---")
-section_title("Department analysis", "Compare team size, pay, job mix and experience")
-d1, d2 = st.columns(2)
-with d1:
-    with st.container(border=True):
-        st.markdown("**Average salary by department**")
-        if "average_salary" in summary:
-            fig = px.bar(summary.sort_values("average_salary"), x="average_salary", y="department", orientation="h", color="average_salary", color_continuous_scale=["#c8d5ff", "#315efb"], labels={"average_salary": "Average salary", "department": "Department"})
-            st.plotly_chart(chart_theme(fig, 330), use_container_width=True)
-        else: st.info("Salary field not found.")
-with d2:
-    with st.container(border=True):
-        st.markdown("**Job roles by department**")
-        if {"department", "job_role"}.issubset(filtered.columns):
-            roles = filtered.groupby(["department", "job_role"], dropna=False).size().reset_index(name="Employees")
-            fig = px.bar(roles, x="department", y="Employees", color="job_role", barmode="stack", labels={"department": "Department"}, color_discrete_sequence=px.colors.qualitative.Safe)
-            st.plotly_chart(chart_theme(fig, 330), use_container_width=True)
-        else: st.info("Department and job role fields are needed for this view.")
+    if not filtered_df.empty and "gender" in filtered_df:
+        female_share = filtered_df["gender"].astype("string").str.casefold().eq("female").mean() * 100
+        age_text = f"{mean_age:.1f}" if mean_age is not None else "unavailable"
+        insight_box(f"The workforce is {female_share:.0f}% female, with an average age of {age_text} years.")
 
-st.markdown("---")
-section_title("Salary analysis", "Understand pay levels and the salary distribution")
-s1, s2, s3 = st.columns(3)
-with s1: card("Highest salary", fmt_number(metrics["highest_salary"]), "Among filtered employees")
-with s2: card("Lowest salary", fmt_number(metrics["lowest_salary"]), "Among filtered employees")
-with s3: card("Average salary", fmt_number(metrics["average_salary"]), "Among filtered employees")
-sal_a, sal_b = st.columns([1.25, 1])
-with sal_a:
-    with st.container(border=True):
-        st.markdown("**Salary distribution**")
-        if "salary" in filtered:
-            fig = px.histogram(filtered.dropna(subset=["salary"]), x="salary", nbins=24, color_discrete_sequence=["#5378f5"], labels={"salary": "Salary"})
-            fig.update_traces(marker_line_color="white", marker_line_width=1)
-            st.plotly_chart(chart_theme(fig, 310), use_container_width=True)
-        else: st.info("Salary field not found.")
-with sal_b:
-    with st.container(border=True):
-        st.markdown("**Top 5 highest-paid employees**")
-        leaders = top_employees(filtered, "salary", 5)
-        if not leaders.empty:
-            st.dataframe(leaders, hide_index=True, use_container_width=True)
-            st.caption("Names are shown as initials when available.")
-        else: st.info("Salary field not found.")
+with tab_departments:
+    section_header("Departments", "Explore team size, roles and department comparisons.")
+    department_counts = employees_by_department(filtered_df)
+    if not department_counts.empty:
+        department_counts["department"] = department_counts["department"].astype("string").fillna("Unknown")
+        department_counts = department_counts.groupby("department", as_index=False)["employees"].sum()
+        department_counts = department_counts.sort_values("employees", ascending=False).reset_index(drop=True)
+    leader = top_department_by_count(filtered_df)
+    if leader and len(filtered_df):
+        leader_name = "Unknown" if pd.isna(leader["department"]) else str(leader["department"])
+        leader_count = int(leader["employees"])
+        leader_share = leader_count / len(filtered_df) * 100
+        st.markdown(
+            '<div class="ei-dept-hero"><div class="ei-dept-hero-label">HIGHEST EMPLOYEE COUNT DEPARTMENT</div>'
+            f'<div class="ei-dept-hero-name">{html.escape(leader_name)}</div>'
+            '<div class="ei-dept-hero-stats">'
+            f'<span><strong>{leader_count:,}</strong> employees</span>'
+            f'<span><strong>{leader_share:.1f}%</strong> of workforce</span>'
+            '</div></div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.info("Department data is not available for this selection.")
 
-st.markdown("---")
-section_title("Experience analysis", "See how tenure is distributed across your teams")
-e1, e2 = st.columns(2)
-with e1:
-    with st.container(border=True):
-        st.markdown("**Employees by experience level**")
-        if "experience_level" in filtered:
-            level_order = list(EXPERIENCE_LEVEL_BINS)
-            counts = filtered["experience_level"].value_counts().reindex(level_order, fill_value=0).rename_axis("Experience level").reset_index(name="Employees")
-            fig = px.bar(counts, x="Experience level", y="Employees", color="Experience level", color_discrete_sequence=["#adc0ff", "#7594fc", "#496df0", "#263f9d"])
-            st.plotly_chart(chart_theme(fig, 310), use_container_width=True)
-        else: st.info("Years of experience field not found.")
-with e2:
-    with st.container(border=True):
-        st.markdown("**Average experience by department**")
-        if "average_experience" in summary:
-            fig = px.bar(summary.sort_values("average_experience"), x="average_experience", y="department", orientation="h", color="average_experience", color_continuous_scale=["#b5e4dc", "#168b78"], labels={"average_experience": "Average years", "department": "Department"})
-            st.plotly_chart(chart_theme(fig, 310), use_container_width=True)
-        else: st.info("Department and years of experience fields are needed.")
-with st.container(border=True):
-    st.markdown("**Most experienced employees**")
-    experienced = top_employees(filtered, "years_experience", 5)
-    if not experienced.empty:
-        st.dataframe(experienced, hide_index=True, use_container_width=True)
-        st.caption("Names are shown as initials when available.")
-    else: st.info("Years of experience field not found.")
+    count_col, salary_col = st.columns(2, gap="large")
+    with count_col:
+        st.markdown("**Employees by Department**")
+        if not department_counts.empty:
+            count_chart = go.Figure(go.Bar(
+                x=department_counts["employees"],
+                y=department_counts["department"],
+                orientation="h",
+                marker_color=theme.PRIMARY,
+                text=department_counts["employees"].map(lambda value: f"{value:,}"),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="%{y}: %{x:,} employees<extra></extra>",
+            ))
+            count_chart.update_layout(
+                xaxis_title="Employees",
+                yaxis={"categoryorder": "array", "categoryarray": department_counts["department"].tolist(), "autorange": "reversed"},
+                height=max(300, min(620, 54 * len(department_counts) + 90)),
+                margin={"l": 12, "r": 36, "t": 12, "b": 38},
+            )
+            st.plotly_chart(count_chart, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("No department counts to display.")
 
-st.markdown("---")
-section_title("Attrition analysis", "Track employee exits and compare rates across departments")
-a1, a2, a3 = st.columns(3)
-with a1: card("Employees who left", fmt_number(metrics["left"]), "Filtered population")
-with a2: card("Attrition rate", f'{fmt_number(metrics["attrition_rate"], 1)}%' if metrics["attrition_rate"] is not None else "—", "Left ÷ total employees")
-with a3:
-    stayed = int(filtered["attrition"].eq("Stayed").sum()) if "attrition" in filtered else None
-    card("Employees who stayed", fmt_number(stayed), "Filtered population")
-a_a, a_b = st.columns(2)
-with a_a:
-    with st.container(border=True):
-        st.markdown("**Stayed vs left**")
-        if "attrition" in filtered:
-            counts = filtered["attrition"].fillna("Not recorded").value_counts().rename_axis("Status").reset_index(name="Employees")
-            fig = px.pie(counts, names="Status", values="Employees", hole=.62, color="Status", color_discrete_map={"Stayed": "#36a98c", "Left": "#f07878", "Not recorded": "#b8c2d3"})
-            fig.update_traces(textposition="inside", textinfo="label+percent", marker=dict(line=dict(color="white", width=3)))
-            st.plotly_chart(chart_theme(fig, 310), use_container_width=True)
-        else: st.info("Attrition field not found.")
-with a_b:
-    with st.container(border=True):
-        st.markdown("**Department-wise attrition rate**")
-        if "attrition_rate" in summary:
-            fig = px.bar(summary.sort_values("attrition_rate"), x="attrition_rate", y="department", orientation="h", color="attrition_rate", color_continuous_scale=["#ffd0cc", "#e45b63"], labels={"attrition_rate": "Attrition rate (%)", "department": "Department"}, hover_data=["left", "employees"])
-            st.plotly_chart(chart_theme(fig, 310), use_container_width=True)
-        else: st.info("Department and attrition fields are needed.")
+    with salary_col:
+        st.markdown("**Department-wise Average Salary**")
+        salary_by_department = department_avg_salary(filtered_df)
+        if not salary_by_department.empty:
+            salary_by_department["department"] = salary_by_department["department"].astype("string").fillna("Unknown")
+            salary_by_department = salary_by_department.groupby("department", as_index=False)["average_salary"].mean()
+            salary_by_department = salary_by_department.sort_values("average_salary", ascending=False)
+            salary_chart = go.Figure(go.Bar(
+                x=salary_by_department["average_salary"],
+                y=salary_by_department["department"],
+                orientation="h",
+                marker_color=theme.CHART_COLORS[1],
+                text=salary_by_department["average_salary"].map(lambda value: f"{value:,.0f}"),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="%{y}: %{x:,.2f}<extra></extra>",
+            ))
+            overall_salary = average_salary(filtered_df)
+            salary_chart.update_layout(
+                xaxis_title="Average Salary",
+                yaxis={"categoryorder": "array", "categoryarray": salary_by_department["department"].tolist(), "autorange": "reversed"},
+                height=max(300, min(620, 54 * len(salary_by_department) + 90)),
+                margin={"l": 12, "r": 48, "t": 12, "b": 38},
+            )
+            if overall_salary is not None:
+                salary_chart.add_vline(
+                    x=overall_salary,
+                    line_dash="dash",
+                    line_color=theme.DANGER,
+                    line_width=2,
+                    annotation_text=f"Overall {overall_salary:,.0f}",
+                    annotation_position="top",
+                    annotation_font_color=theme.DANGER,
+                )
+            st.plotly_chart(salary_chart, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("Salary data is not available for this selection.")
 
-st.markdown("<div class='small-note' style='text-align:center;padding:25px 0 5px'>Employee Insights · HR Analytics Dashboard</div>", unsafe_allow_html=True)
+    section_header("Department-wise Job Roles", "Explore how roles are distributed across departments.")
+    roles = department_job_roles(filtered_df)
+    role_col, breakdown_col = st.columns([1.1, 0.9], gap="large")
+    if not roles.empty:
+        roles["department"] = roles["department"].astype("string").fillna("Unknown")
+        roles["job_role"] = roles["job_role"].astype("string").fillna("Unknown")
+        roles = roles.groupby(["department", "job_role"], as_index=False)["employees"].sum()
+        with role_col:
+            department_nodes = roles.groupby("department", as_index=False)["employees"].sum()
+            department_ids = [f"department::{name}" for name in department_nodes["department"]]
+            role_ids = [f"role::{department}::{job_role}" for department, job_role in zip(roles["department"], roles["job_role"])]
+            role_chart = go.Figure(go.Sunburst(
+                labels=department_nodes["department"].tolist() + roles["job_role"].tolist(),
+                ids=department_ids + role_ids,
+                parents=[""] * len(department_nodes) + [f"department::{department}" for department in roles["department"]],
+                values=department_nodes["employees"].tolist() + roles["employees"].tolist(),
+                branchvalues="total",
+                maxdepth=2,
+                insidetextorientation="radial",
+                hovertemplate="%{label}<br>Employees: %{value:,}<extra></extra>",
+            ))
+            role_chart.update_layout(height=470, margin={"l": 8, "r": 8, "t": 8, "b": 8})
+            st.plotly_chart(role_chart, use_container_width=True, config={"displayModeBar": False})
+        with breakdown_col:
+            chosen_department = st.selectbox("Department role breakdown", department_counts["department"].tolist(), key="overview_department_role_select")
+            selected_roles = roles.loc[roles["department"].eq(chosen_department)].sort_values("employees", ascending=False)
+            st.markdown(f"**Roles in {html.escape(str(chosen_department))}**")
+            st.dataframe(
+                selected_roles[["job_role", "employees"]].rename(columns={"job_role": "Job Role", "employees": "Employees"}),
+                hide_index=True,
+                use_container_width=True,
+                height=min(430, max(140, 42 + 36 * len(selected_roles))),
+            )
+    else:
+        role_col.info("Department and job role data are not available for this selection.")
 
+    if leader and len(filtered_df):
+        insight_box(f"{leader_name} has the largest team, with {leader_count:,} employees ({leader_share:.1f}% of the selected workforce).")
 
+with tab_salary:
+    section_header("Salary", "Review pay levels and salary distribution.")
+    salary_values = pd.to_numeric(filtered_df["salary"], errors="coerce") if "salary" in filtered_df else pd.Series(dtype=float)
+    salary_values = salary_values.dropna()
+    median_salary = float(salary_values.median()) if not salary_values.empty else None
+    salary_kpis = [
+        ("Highest Salary", format_currency(highest_salary(filtered_df), decimals=0), "🏆"),
+        ("Lowest Salary", format_currency(lowest_salary(filtered_df), decimals=0), "↘️"),
+        ("Average Salary", format_currency(average_salary(filtered_df), decimals=0), "💰"),
+        ("Median Salary", format_currency(median_salary, decimals=0), "⚖️"),
+    ]
+    salary_kpi_columns = st.columns(4)
+    for column, (label, value, icon) in zip(salary_kpi_columns, salary_kpis):
+        with column:
+            kpi_card(label, value, icon=icon)
+
+    salary_chart_col, department_salary_col = st.columns([1.15, 0.85], gap="large")
+    with salary_chart_col:
+        section_header("Salary Distribution", "Compare pay ranges across the selected employee group.")
+        split_options = ["None"]
+        if "gender" in filtered_df:
+            split_options.append("Gender")
+        if "department" in filtered_df:
+            split_options.append("Department")
+        split_by = st.selectbox("Split distribution by", split_options, key="salary_distribution_split")
+        if not salary_values.empty:
+            salary_plot = filtered_df.copy()
+            salary_plot["salary"] = pd.to_numeric(salary_plot["salary"], errors="coerce")
+            salary_plot = salary_plot.dropna(subset=["salary"])
+            color_column = None
+            color_map = None
+            if split_by != "None":
+                color_column = "gender" if split_by == "Gender" else "department"
+                salary_plot[color_column] = salary_plot[color_column].astype("string").fillna("Unknown")
+                if split_by == "Gender":
+                    color_map = theme.GENDER_COLORS
+            distribution = px.histogram(
+                salary_plot,
+                x="salary",
+                marginal="box",
+                color=color_column,
+                barmode="overlay",
+                opacity=0.68,
+                color_discrete_map=color_map,
+                color_discrete_sequence=theme.CHART_COLORS,
+                labels={"salary": "Salary", "count": "Employees"},
+                hover_data={"salary": ":,.2f"},
+            )
+            distribution.update_layout(
+                xaxis_title="Salary",
+                yaxis_title="Employees",
+                bargap=0.06,
+                height=400,
+                margin={"l": 12, "r": 12, "t": 18, "b": 36},
+                legend_title_text=split_by if split_by != "None" else None,
+            )
+            distribution.update_traces(hovertemplate="Salary: %{x:,.2f}<br>Employees: %{y:,}<extra></extra>", selector={"type": "histogram"})
+            st.plotly_chart(distribution, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("Salary values are not available for this selection.")
+
+    with department_salary_col:
+        section_header("Average Salary by Department", "Departments are ranked by mean salary.")
+        salary_by_department = department_avg_salary(filtered_df)
+        if not salary_by_department.empty:
+            salary_by_department["department"] = salary_by_department["department"].astype("string").fillna("Unknown")
+            salary_by_department = salary_by_department.groupby("department", as_index=False)["average_salary"].mean()
+            salary_by_department = salary_by_department.sort_values("average_salary", ascending=False)
+            dept_salary_chart = go.Figure(go.Bar(
+                x=salary_by_department["average_salary"],
+                y=salary_by_department["department"],
+                orientation="h",
+                marker_color=theme.CHART_COLORS[1],
+                text=salary_by_department["average_salary"].map(lambda value: f"{value:,.0f}"),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="%{y}: %{x:,.2f}<extra></extra>",
+            ))
+            dept_salary_chart.update_layout(
+                xaxis_title="Average Salary",
+                yaxis={"categoryorder": "array", "categoryarray": salary_by_department["department"].tolist(), "autorange": "reversed"},
+                height=max(340, min(620, 54 * len(salary_by_department) + 90)),
+                margin={"l": 12, "r": 45, "t": 12, "b": 38},
+            )
+            st.plotly_chart(dept_salary_chart, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("Department salary data is not available for this selection.")
+
+    section_header("Top 5 Highest-Paid Employees", "Names are omitted; employee IDs are used when available.")
+    ranked_rows = filtered_df.copy()
+    if "salary" in ranked_rows:
+        ranked_rows["_salary_numeric"] = pd.to_numeric(ranked_rows["salary"], errors="coerce")
+        ranked_rows = ranked_rows.dropna(subset=["_salary_numeric"]).nlargest(5, "_salary_numeric", keep="first")
+    else:
+        ranked_rows = ranked_rows.iloc[0:0]
+    if not ranked_rows.empty:
+        leaderboard = pd.DataFrame({
+            "Rank": ["🥇 1", "🥈 2", "🥉 3", "4", "5"][:len(ranked_rows)],
+            "Employee ID": (
+                ranked_rows["employee_id"].astype("string").fillna("Unknown").tolist()
+                if "employee_id" in ranked_rows
+                else [f"Employee {index:02d}" for index in range(1, len(ranked_rows) + 1)]
+            ),
+            "Department": ranked_rows.get("department", pd.Series("Unknown", index=ranked_rows.index)).astype("string").fillna("Unknown").tolist(),
+            "Job Role": ranked_rows.get("job_role", pd.Series("Unknown", index=ranked_rows.index)).astype("string").fillna("Unknown").tolist(),
+            "Salary": ranked_rows["_salary_numeric"].map(lambda value: format_currency(value, decimals=0)).tolist(),
+        })
+        styled_leaderboard = leaderboard.style.set_properties(**{"text-align": "left", "padding": "10px 12px"}).set_table_styles([
+            {"selector": "th", "props": [("background-color", "#172554"), ("color", "white"), ("font-weight", "700"), ("text-align", "left"), ("padding", "10px 12px")]},
+            {"selector": "tbody tr:nth-child(odd)", "props": [("background-color", "#f8fafc")]},
+            {"selector": "tbody tr:hover", "props": [("background-color", "#eef2ff")]},
+        ])
+        st.dataframe(styled_leaderboard, hide_index=True, use_container_width=True)
+    else:
+        st.info("No employees with salary data are available for the leaderboard.")
+
+    if {"salary", "years_experience", "department"}.issubset(filtered_df.columns):
+        section_header("Salary vs Experience", "Each point represents one employee; dotted lines show department trends.")
+        scatter_data = filtered_df[["salary", "years_experience", "department"]].copy()
+        scatter_data["salary"] = pd.to_numeric(scatter_data["salary"], errors="coerce")
+        scatter_data["years_experience"] = pd.to_numeric(scatter_data["years_experience"], errors="coerce")
+        scatter_data["department"] = scatter_data["department"].astype("string").fillna("Unknown")
+        scatter_data = scatter_data.dropna(subset=["salary", "years_experience"])
+        if not scatter_data.empty:
+            scatter = px.scatter(
+                scatter_data,
+                x="years_experience",
+                y="salary",
+                color="department",
+                color_discrete_sequence=theme.CHART_COLORS,
+                hover_data={"years_experience": ":.1f", "salary": ":,.2f"},
+                labels={"years_experience": "Years of Experience", "salary": "Salary", "department": "Department"},
+            )
+            for department, group in scatter_data.groupby("department"):
+                if len(group) >= 2 and group["years_experience"].nunique() >= 2:
+                    slope, intercept = np.polyfit(group["years_experience"], group["salary"], 1)
+                    x_line = np.linspace(group["years_experience"].min(), group["years_experience"].max(), 30)
+                    scatter.add_trace(go.Scatter(
+                        x=x_line,
+                        y=slope * x_line + intercept,
+                        mode="lines",
+                        name=f"{department} trend",
+                        line={"dash": "dot", "width": 2},
+                        showlegend=False,
+                        hoverinfo="skip",
+                    ))
+            scatter.update_layout(height=400, margin={"l": 12, "r": 12, "t": 12, "b": 36})
+            st.plotly_chart(scatter, use_container_width=True, config={"displayModeBar": False})
+
+    overall_salary = average_salary(filtered_df)
+    if not salary_by_department.empty and overall_salary is not None:
+        top_department = salary_by_department.iloc[0]
+        difference = float(top_department["average_salary"]) - overall_salary
+        relation = "above" if difference >= 0 else "below"
+        insight_box(f"{top_department['department']} has the highest department average salary at {format_currency(top_department['average_salary'], decimals=0)}, {format_currency(abs(difference), decimals=0)} {relation} the overall average.")
+    elif median_salary is not None and overall_salary is not None:
+        insight_box(f"The average salary is {format_currency(overall_salary, decimals=0)} and the median is {format_currency(median_salary, decimals=0)}.")
+
+with tab_experience:
+    section_header("Experience", "Compare experience levels and tenure across teams.")
+    mean_experience = average_experience(filtered_df)
+    experience_card = st.columns([1, 3])
+    with experience_card[0]:
+        kpi_card(
+            "Average Years of Experience",
+            f"{mean_experience:.1f} years" if mean_experience is not None else "—",
+            icon="🧭",
+        )
+
+    level_order = ["Entry", "Mid", "Senior", "Expert"]
+    experience_distribution = employees_by_experience_level(filtered_df)
+    distribution_map = (
+        dict(zip(experience_distribution["experience_level"].astype(str), experience_distribution["employees"]))
+        if not experience_distribution.empty else {}
+    )
+    extra_levels = [
+        level for level in experience_distribution["experience_level"].astype(str).tolist()
+        if level not in level_order
+    ] if not experience_distribution.empty else []
+    display_levels = level_order + extra_levels
+    level_counts = [int(distribution_map.get(level, 0)) for level in display_levels]
+    denominator = len(filtered_df)
+    level_shares = [count / denominator * 100 if denominator else 0 for count in level_counts]
+
+    level_col, department_experience_col = st.columns([0.9, 1.1], gap="large")
+    with level_col:
+        section_header("Employees by Experience Level", "Configured bands are shown in ascending order.")
+        if denominator:
+            level_chart = go.Figure(go.Bar(
+                x=level_counts,
+                y=display_levels,
+                orientation="h",
+                marker_color=[theme.CHART_COLORS[index % len(theme.CHART_COLORS)] for index in range(len(display_levels))],
+                text=[f"{share:.1f}%" for share in level_shares],
+                textposition="outside",
+                cliponaxis=False,
+                customdata=level_shares,
+                hovertemplate="%{y}: %{x:,} employees (%{customdata:.1f}%)<extra></extra>",
+            ))
+            level_chart.update_layout(
+                xaxis_title="Employees",
+                yaxis={"categoryorder": "array", "categoryarray": display_levels, "autorange": "reversed"},
+                height=max(300, min(550, 52 * len(display_levels) + 95)),
+                margin={"l": 12, "r": 38, "t": 12, "b": 38},
+            )
+            st.plotly_chart(level_chart, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("Experience data is not available for this selection.")
+
+    with department_experience_col:
+        section_header("Department-wise Experience", "Compare average experience and each department’s level mix.")
+        department_means = department_experience(filtered_df)
+        if not department_means.empty:
+            department_means["department"] = department_means["department"].astype("string").fillna("Unknown")
+            department_means = department_means.groupby("department", as_index=False)["average_experience"].mean()
+            department_means = department_means.sort_values("average_experience", ascending=False)
+            avg_chart = go.Figure(go.Bar(
+                x=department_means["average_experience"],
+                y=department_means["department"],
+                orientation="h",
+                marker_color=theme.CHART_COLORS[0],
+                text=department_means["average_experience"].map(lambda value: f"{value:.1f}"),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="%{y}: %{x:.1f} years<extra></extra>",
+            ))
+            avg_chart.update_layout(
+                xaxis_title="Average Years of Experience",
+                yaxis={"categoryorder": "array", "categoryarray": department_means["department"].tolist(), "autorange": "reversed"},
+                height=max(300, min(550, 48 * len(department_means) + 90)),
+                margin={"l": 12, "r": 32, "t": 12, "b": 38},
+            )
+            st.plotly_chart(avg_chart, use_container_width=True, config={"displayModeBar": False})
+
+            if "experience_level" in filtered_df:
+                mix = filtered_df[["department", "experience_level"]].copy()
+                mix["department"] = mix["department"].astype("string").fillna("Unknown")
+                mix["experience_level"] = mix["experience_level"].astype("string").fillna("Unknown")
+                mix_table = pd.crosstab(mix["department"], mix["experience_level"])
+                mix_order = level_order + [level for level in mix_table.columns if level not in level_order]
+                mix_table = mix_table.reindex(index=department_means["department"], columns=mix_order, fill_value=0)
+                mix_share = mix_table.div(mix_table.sum(axis=1).replace(0, np.nan), axis=0).fillna(0)
+                mix_labels = [[f"{value:.0%}" for value in row] for row in mix_share.to_numpy()]
+                mix_chart = go.Figure(go.Heatmap(
+                    z=mix_share.to_numpy(),
+                    x=mix_share.columns.tolist(),
+                    y=mix_share.index.tolist(),
+                    text=mix_labels,
+                    texttemplate="%{text}",
+                    colorscale=[[0, "#F1F5F9"], [1, theme.PRIMARY]],
+                    zmin=0,
+                    zmax=1,
+                    colorbar={"title": "Share", "tickformat": ".0%"},
+                    hovertemplate="%{y}, %{x}: %{z:.1%}<extra></extra>",
+                ))
+                mix_chart.update_layout(
+                    title="Experience-level mix by department",
+                    height=max(270, min(500, 36 * len(mix_share) + 125)),
+                    margin={"l": 12, "r": 18, "t": 48, "b": 35},
+                )
+                st.plotly_chart(mix_chart, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("Department experience data is not available for this selection.")
+
+    section_header("Most Experienced Employees", "Names are omitted; employee IDs are used when available.")
+    ranked_experience = filtered_df.copy()
+    if "years_experience" in ranked_experience:
+        ranked_experience["_years_numeric"] = pd.to_numeric(ranked_experience["years_experience"], errors="coerce")
+        ranked_experience = ranked_experience.dropna(subset=["_years_numeric"]).nlargest(5, "_years_numeric", keep="first")
+    else:
+        ranked_experience = ranked_experience.iloc[0:0]
+    if not ranked_experience.empty:
+        experience_leaderboard = pd.DataFrame({
+            "Rank": ["🥇 1", "🥈 2", "🥉 3", "4", "5"][:len(ranked_experience)],
+            "Employee ID": (
+                ranked_experience["employee_id"].astype("string").fillna("Unknown").tolist()
+                if "employee_id" in ranked_experience
+                else [f"Employee {index:02d}" for index in range(1, len(ranked_experience) + 1)]
+            ),
+            "Department": ranked_experience.get("department", pd.Series("Unknown", index=ranked_experience.index)).astype("string").fillna("Unknown").tolist(),
+            "Role": ranked_experience.get("job_role", pd.Series("Unknown", index=ranked_experience.index)).astype("string").fillna("Unknown").tolist(),
+            "Years": ranked_experience["_years_numeric"].map(lambda value: f"{value:.1f}").tolist(),
+            "Salary": ranked_experience.get("salary", pd.Series(pd.NA, index=ranked_experience.index)).map(lambda value: format_currency(value, decimals=0)).tolist(),
+        })
+        styled_experience_leaderboard = experience_leaderboard.style.set_properties(**{"text-align": "left", "padding": "10px 12px"}).set_table_styles([
+            {"selector": "th", "props": [("background-color", "#172554"), ("color", "white"), ("font-weight", "700"), ("text-align", "left"), ("padding", "10px 12px")]},
+            {"selector": "tbody tr:nth-child(odd)", "props": [("background-color", "#f8fafc")]},
+            {"selector": "tbody tr:hover", "props": [("background-color", "#eef2ff")]},
+        ])
+        st.dataframe(styled_experience_leaderboard, hide_index=True, use_container_width=True)
+    else:
+        st.info("Years of experience are not available for this selection.")
+
+    if denominator and display_levels:
+        level_index = int(np.argmax(level_counts))
+        leading_level = display_levels[level_index]
+        leading_share = level_shares[level_index]
+        insight = f"{leading_level} is the largest experience group at {leading_share:.1f}% of the selected workforce."
+        if not department_means.empty:
+            most_experienced_department = department_means.iloc[0]
+            insight += f" {most_experienced_department['department']} has the highest department average at {most_experienced_department['average_experience']:.1f} years."
+        insight_box(insight)
+
+with tab_attrition:
+    section_header("Attrition", "Understand employee exits and retention patterns.")
+    st.info("Attrition metrics and charts will be added in the next build step.")
+    st.caption(f"This tab receives {len(filtered_df):,} matching employee records.")
