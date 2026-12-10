@@ -1,0 +1,7 @@
+# Data files
+data/
+
+# Python environments and cache
+venv/
+.venv/
+__pycache__/
