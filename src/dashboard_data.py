@@ -45,6 +45,7 @@ def prepare_dashboard_data(frame: pd.DataFrame) -> pd.DataFrame:
     return add_experience_level(frame)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
 def apply_filters(
     df: pd.DataFrame,
     departments: list[str] | None = None,

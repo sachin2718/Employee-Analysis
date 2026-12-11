@@ -13,11 +13,13 @@ import streamlit as st
 
 from dashboard import theme  # noqa: F401 - registers the Plotly template defaults
 from dashboard.components import format_currency, insight_box, kpi_card, section_header
+from src.config import ATTRITION_RATE_THRESHOLDS
 from src.dashboard_data import apply_filters, load_data
 from src.metrics import (
     average_age,
     average_experience,
     average_salary,
+    department_attrition,
     department_avg_salary,
     department_experience,
     department_job_roles,
@@ -29,6 +31,9 @@ from src.metrics import (
     total_departments,
     total_employees,
     top_department_by_count,
+    attrition_rate,
+    stayed_vs_left,
+    total_left,
 )
 
 st.set_page_config(
@@ -69,6 +74,32 @@ def options_for(frame: pd.DataFrame, column: str) -> list[str]:
     return sorted(frame[column].dropna().astype(str).unique().tolist(), key=str.casefold)
 
 
+def render_chart(figure: go.Figure) -> None:
+    """Render charts consistently and show feedback while Plotly prepares them."""
+    with st.spinner("Rendering chart…"):
+        st.plotly_chart(figure, use_container_width=True, config={"displayModeBar": False})
+
+
+def grouped_attrition(frame: pd.DataFrame, category: str, order: list[str] | None = None) -> pd.DataFrame:
+    """Aggregate headcount and attrition rate for one categorical field."""
+    columns = [category, "employees", "left", "attrition_rate"]
+    if category not in frame or "attrition" not in frame:
+        return pd.DataFrame(columns=columns)
+    work = pd.DataFrame({
+        category: frame[category].astype("string").fillna("Unknown"),
+        "left": frame["attrition"].astype("string").str.strip().str.casefold().isin({"yes", "left", "true", "1"}),
+    })
+    result = work.groupby(category, dropna=False).agg(employees=("left", "size"), left=("left", "sum")).reset_index()
+    result["attrition_rate"] = result["left"].div(result["employees"]).mul(100)
+    if order:
+        order_index = {label: index for index, label in enumerate(order)}
+        result["_order"] = result[category].astype(str).map(order_index).fillna(len(order))
+        result = result.sort_values(["_order", category]).drop(columns="_order")
+    else:
+        result = result.sort_values("attrition_rate", ascending=False)
+    return result.reset_index(drop=True)
+
+
 with st.sidebar:
     st.markdown("### Dashboard filters")
     uploaded = st.file_uploader(
@@ -78,8 +109,10 @@ with st.sidebar:
     )
     try:
         employee_data = load_data(uploaded)
+        data_source_label = uploaded.name if uploaded is not None else "Local employee dataset"
     except (FileNotFoundError, ValueError, OSError) as exc:
         employee_data = None
+        data_source_label = "No dataset loaded"
         st.warning("No employee dataset is ready yet.")
         st.caption(str(exc))
 
@@ -189,8 +222,24 @@ if filtered_df.empty:
     st.warning("No employees match these filters. Try changing a selection or use Reset Filters.")
 
 tab_overview, tab_departments, tab_salary, tab_experience, tab_attrition = st.tabs(
-    ["Overview", "Departments", "Salary", "Experience", "Attrition"]
+    ["👥 Overview", "🏢 Departments", "💰 Salary", "🧭 Experience", "↗ Attrition"]
 )
+
+with st.expander("About / Definitions", expanded=False):
+    st.markdown(
+        """
+        - **Total employees:** Number of employee records in the current filtered group.
+        - **Average salary:** Mean salary among the current filtered employees with a salary value.
+        - **Total departments:** Distinct nonblank departments in the current filtered group.
+        - **Average employee age:** Mean age among current filtered employees with an age value.
+        - **Average years of experience:** Mean recorded experience in the current filtered group.
+        - **Highest / lowest salary:** Maximum and minimum salary in the current filtered group.
+        - **Median salary:** Middle salary after sorting; for an even count, the midpoint of the two central values.
+        - **Employees who left / stayed:** Counts classified by the source attrition field.
+        - **Attrition rate:** Employees who left divided by all employees in the current filtered group.
+        - Category rates use employees in that category as their denominator.
+        """
+    )
 
 with tab_overview:
     section_header("Overview", "A high-level snapshot of the selected employee group.")
@@ -220,7 +269,7 @@ with tab_overview:
                     hole=0.62,
                     sort=False,
                     marker={"colors": colors, "line": {"color": "#FFFFFF", "width": 3}},
-                    texttemplate="%{percent}",
+                    texttemplate="%{percent:.1%}",
                     textposition="outside",
                     textfont={"size": 12},
                     hovertemplate="%{label}: %{value:,} (%{percent})<extra></extra>",
@@ -389,7 +438,7 @@ with tab_departments:
                 hovertemplate="%{label}<br>Employees: %{value:,}<extra></extra>",
             ))
             role_chart.update_layout(height=470, margin={"l": 8, "r": 8, "t": 8, "b": 8})
-            st.plotly_chart(role_chart, use_container_width=True, config={"displayModeBar": False})
+            render_chart(role_chart)
         with breakdown_col:
             chosen_department = st.selectbox("Department role breakdown", department_counts["department"].tolist(), key="overview_department_role_select")
             selected_roles = roles.loc[roles["department"].eq(chosen_department)].sort_values("employees", ascending=False)
@@ -463,7 +512,7 @@ with tab_salary:
                 legend_title_text=split_by if split_by != "None" else None,
             )
             distribution.update_traces(hovertemplate="Salary: %{x:,.2f}<br>Employees: %{y:,}<extra></extra>", selector={"type": "histogram"})
-            st.plotly_chart(distribution, use_container_width=True, config={"displayModeBar": False})
+            render_chart(distribution)
         else:
             st.info("Salary values are not available for this selection.")
 
@@ -553,7 +602,7 @@ with tab_salary:
                         hoverinfo="skip",
                     ))
             scatter.update_layout(height=400, margin={"l": 12, "r": 12, "t": 12, "b": 36})
-            st.plotly_chart(scatter, use_container_width=True, config={"displayModeBar": False})
+            render_chart(scatter)
 
     overall_salary = average_salary(filtered_df)
     if not salary_by_department.empty and overall_salary is not None:
@@ -666,7 +715,7 @@ with tab_experience:
                     height=max(270, min(500, 36 * len(mix_share) + 125)),
                     margin={"l": 12, "r": 18, "t": 48, "b": 35},
                 )
-                st.plotly_chart(mix_chart, use_container_width=True, config={"displayModeBar": False})
+                render_chart(mix_chart)
         else:
             st.info("Department experience data is not available for this selection.")
 
@@ -711,5 +760,136 @@ with tab_experience:
 
 with tab_attrition:
     section_header("Attrition", "Understand employee exits and retention patterns.")
-    st.info("Attrition metrics and charts will be added in the next build step.")
-    st.caption(f"This tab receives {len(filtered_df):,} matching employee records.")
+    current_attrition_rate = attrition_rate(filtered_df)
+    green_threshold = ATTRITION_RATE_THRESHOLDS["green_below"]
+    orange_threshold = ATTRITION_RATE_THRESHOLDS["orange_through"]
+    if current_attrition_rate is None:
+        rate_tone = None
+        rate_text = "—"
+        rate_status = "Unavailable"
+    elif current_attrition_rate < green_threshold:
+        rate_tone = "positive"
+        rate_text = f"{current_attrition_rate:.1f}%"
+        rate_status = f"Below {green_threshold:g}%"
+    elif current_attrition_rate <= orange_threshold:
+        rate_tone = "warning"
+        rate_text = f"{current_attrition_rate:.1f}%"
+        rate_status = f"{green_threshold:g}–{orange_threshold:g}%"
+    else:
+        rate_tone = "negative"
+        rate_text = f"{current_attrition_rate:.1f}%"
+        rate_status = f"Above {orange_threshold:g}%"
+
+    status_counts = stayed_vs_left(filtered_df).set_index("status")["employees"]
+    attrition_kpis = [
+        ("Total Employees Who Left", f"{total_left(filtered_df):,}", "↗"),
+        ("Attrition Rate", rate_text, "⚑"),
+        ("Employees Stayed", f"{int(status_counts.get('Stayed', 0)):,}", "✓"),
+    ]
+    kpi_columns = st.columns(3)
+    for index, (column, (label, value, icon)) in enumerate(zip(kpi_columns, attrition_kpis)):
+        with column:
+            kpi_card(
+                label,
+                value,
+                delta=rate_status if index == 1 else None,
+                icon=icon,
+                value_tone=rate_tone if index == 1 else None,
+                delta_tone=rate_tone if index == 1 else None,
+            )
+
+    donut_col, department_col = st.columns([0.8, 1.2], gap="large")
+    with donut_col:
+        section_header("Employees Who Stayed vs Left", "Counts and shares of the selected employee group.")
+        status_data = stayed_vs_left(filtered_df)
+        if int(status_data["employees"].sum()):
+            status_colors = [theme.ATTRITION_COLORS[status] for status in status_data["status"]]
+            status_chart = go.Figure(go.Pie(
+                labels=status_data["status"],
+                values=status_data["employees"],
+                hole=0.62,
+                sort=False,
+                marker={"colors": status_colors, "line": {"color": "#FFFFFF", "width": 3}},
+                texttemplate="%{value:,}<br>%{percent:.1%}",
+                textposition="inside",
+                hovertemplate="%{label}: %{value:,} employees (%{percent})<extra></extra>",
+            ))
+            status_chart.update_layout(
+                showlegend=True,
+                legend={"orientation": "h", "y": -0.08, "x": 0.5, "xanchor": "center"},
+                height=320,
+                margin={"l": 10, "r": 10, "t": 12, "b": 28},
+            )
+            st.plotly_chart(status_chart, use_container_width=True, config={"displayModeBar": False})
+        else:
+            st.info("No stayed or left records are available for this selection.")
+
+    with department_col:
+        section_header("Department-wise Attrition", "Rates are ranked from highest to lowest; labels show employees who left.")
+        department_rates = department_attrition(filtered_df)
+        if not department_rates.empty:
+            department_rates["department"] = department_rates["department"].astype("string").fillna("Unknown")
+            department_rates = department_rates.sort_values("attrition_rate", ascending=False).reset_index(drop=True)
+            highest_rate_department = department_rates.iloc[0]["department"]
+            bar_colors = [theme.DANGER if department == highest_rate_department else "#94A3B8" for department in department_rates["department"]]
+            department_chart = go.Figure(go.Bar(
+                x=department_rates["attrition_rate"],
+                y=department_rates["department"],
+                orientation="h",
+                marker_color=bar_colors,
+                text=department_rates["left"].map(lambda value: f"{int(value):,} left"),
+                textposition="outside",
+                cliponaxis=False,
+                customdata=department_rates[["left", "employees"]].to_numpy(),
+                hovertemplate="%{y}: %{x:.1f}% attrition<br>%{customdata[0]:,} left of %{customdata[1]:,}<extra></extra>",
+            ))
+            department_chart.update_layout(
+                xaxis_title="Attrition Rate",
+                xaxis={"ticksuffix": "%", "rangemode": "tozero"},
+                yaxis={"categoryorder": "array", "categoryarray": department_rates["department"].tolist(), "autorange": "reversed"},
+                height=max(320, min(600, 48 * len(department_rates) + 100)),
+                margin={"l": 12, "r": 55, "t": 12, "b": 40},
+            )
+            render_chart(department_chart)
+        else:
+            st.info("Department attrition data is not available for this selection.")
+
+    section_header("Attrition Patterns", "Compare attrition rates across gender, experience level and salary band.")
+    pattern_columns = st.columns(3, gap="medium")
+    pattern_specs = [
+        ("gender", "By Gender", ["Female", "Male", "Non-binary", "Other", "Unknown"]),
+        ("experience_level", "By Experience Level", ["Entry", "Mid", "Senior", "Expert", "Unknown", "Out of range"]),
+        ("salary_band", "By Salary Band", ["Lower", "Lower-middle", "Upper-middle", "Upper", "Single band", "Out of range"]),
+    ]
+    for column, (field, title, order) in zip(pattern_columns, pattern_specs):
+        with column:
+            st.markdown(f"**{title}**")
+            pattern_data = grouped_attrition(filtered_df, field, order)
+            if pattern_data.empty:
+                st.caption("Data unavailable")
+                continue
+            pattern_chart = go.Figure(go.Bar(
+                x=pattern_data[field],
+                y=pattern_data["attrition_rate"],
+                marker_color=theme.ATTRITION_COLORS["Left"],
+                text=pattern_data["attrition_rate"].map(lambda value: f"{value:.1f}%"),
+                textposition="outside",
+                cliponaxis=False,
+                customdata=pattern_data[["left", "employees"]].to_numpy(),
+                hovertemplate="%{x}: %{y:.1f}% attrition<br>%{customdata[0]:,} left of %{customdata[1]:,}<extra></extra>",
+            ))
+            pattern_chart.update_layout(
+                yaxis_title="Attrition Rate",
+                yaxis={"ticksuffix": "%", "rangemode": "tozero"},
+                xaxis_title=None,
+                height=300,
+                margin={"l": 8, "r": 8, "t": 16, "b": 45},
+                showlegend=False,
+            )
+            pattern_chart.update_xaxes(tickangle=-25)
+            st.plotly_chart(pattern_chart, use_container_width=True, config={"displayModeBar": False})
+
+st.markdown(
+    f'<div class="ei-footer"><strong>Employee Insights</strong><span>Source: {html.escape(data_source_label)}</span></div>',
+    unsafe_allow_html=True,
+)

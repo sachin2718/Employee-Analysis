@@ -76,3 +76,10 @@ ATTRITION_LABEL_MAPPING = {
     "0": "No",
 }
 
+# Attrition KPI color bands: below 10% is green, 10% through 20% is orange,
+# and above 20% is red.
+ATTRITION_RATE_THRESHOLDS = {
+    "green_below": 10.0,
+    "orange_through": 20.0,
+}
+
