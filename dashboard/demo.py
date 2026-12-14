@@ -21,7 +21,7 @@ from dashboard.components import (
     section_header,
 )
 
-st.set_page_config(page_title="Employee Insights · Design Preview", page_icon="✦", layout="wide")
+st.set_page_config(page_title="Employee Insights · Design Preview", layout="wide")
 
 css = Path(__file__).with_name("style.css").read_text(encoding="utf-8")
 st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
@@ -38,13 +38,13 @@ st.caption("A light, calm interface designed for quick HR reviews and readable d
 
 cards = st.columns(4)
 with cards[0]:
-    kpi_card("Total employees", format_compact(1284), "+4.8% vs last quarter", "👥")
+    kpi_card("Total employees", format_compact(1284), "+4.8% vs last quarter")
 with cards[1]:
-    kpi_card("Average salary", format_currency(68450, "$", 0), "Annual · USD", "＄")
+    kpi_card("Average salary", format_currency(684500, "₹", 0), "Annual · INR")
 with cards[2]:
-    kpi_card("Average age", "36.8 years", "Across active and former staff", "◷")
+    kpi_card("Average age", "36.8 years", "Across active and former staff")
 with cards[3]:
-    kpi_card("Attrition rate", format_percentage(8.7), "−1.2 pts year over year", "↘")
+    kpi_card("Attrition rate", format_percentage(8.7), "−1.2 pts year over year")
 
 section_header("Color and chart behavior", "Category colors stay fixed so changes are easy to compare over time.")
 left, right = st.columns(2)
@@ -81,7 +81,7 @@ insight_box("Attrition is down 1.2 percentage points year over year, while the w
 
 st.markdown("**Formatter examples**")
 st.code(
-    "Currency: " + format_currency(68450.25, "$", 2)
+    "Currency: " + format_currency(684500.25, "₹", 2)
     + "  ·  Compact: " + format_compact(1284000)
     + "  ·  Percentage: " + format_percentage(8.7),
     language="text",

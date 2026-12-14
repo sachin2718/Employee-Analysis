@@ -1,6 +1,6 @@
 # Cleaning log
 
-Generated: 2026-12-11T14:16:05.435795+00:00
+Generated: 2026-12-14T11:26:26.049670+00:00
 
 Cleaning decisions: first row per nonblank employee ID wins; exact full-row duplicates are removed afterward. Numeric missing values use the median. Missing descriptive text uses `Unknown`. Rows with missing or unrecognized attrition are excluded because an outcome must not be fabricated. Missing IDs receive unique placeholders. Impossible numeric observations are retained with row-level flags. Salary bands are dataset quartiles.
 

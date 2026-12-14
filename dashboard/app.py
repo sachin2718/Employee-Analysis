@@ -43,7 +43,6 @@ from src.metrics import (
 
 st.set_page_config(
     page_title="Employee Insights | HR Analytics",
-    page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -227,7 +226,7 @@ if filtered_df.empty:
     st.warning("No employees match these filters. Try changing a selection or use Reset Filters.")
 
 tab_overview, tab_departments, tab_salary, tab_experience, tab_attrition = st.tabs(
-    ["👥 Overview", "🏢 Departments", "💰 Salary", "🧭 Experience", "↗ Attrition"]
+    ["Overview", "Departments", "Salary", "Experience", "Attrition"]
 )
 
 with st.expander("About / Definitions", expanded=False):
@@ -249,15 +248,15 @@ with st.expander("About / Definitions", expanded=False):
 with tab_overview:
     section_header("Overview", "A high-level snapshot of the selected employee group.")
     metric_values = [
-        ("Total Employees", f"{total_employees(filtered_df):,}", "👥"),
-        ("Average Salary", format_currency(average_salary(filtered_df), decimals=0), "💰"),
-        ("Total Departments", f"{total_departments(filtered_df):,}", "🏢"),
-        ("Average Employee Age", f"{average_age(filtered_df):.1f}" if average_age(filtered_df) is not None else "—", "🎂"),
+        ("Total Employees", f"{total_employees(filtered_df):,}"),
+        ("Average Salary", format_currency(average_salary(filtered_df), decimals=0)),
+        ("Total Departments", f"{total_departments(filtered_df):,}"),
+        ("Average Employee Age", f"{average_age(filtered_df):.1f}" if average_age(filtered_df) is not None else "—"),
     ]
     kpi_columns = st.columns(4)
-    for column, (label, value, icon) in zip(kpi_columns, metric_values):
+    for column, (label, value) in zip(kpi_columns, metric_values):
         with column:
-            kpi_card(label, value, icon=icon)
+            kpi_card(label, value)
 
     section_header("Gender Distribution", "Share of employees by recorded gender.")
     gender_col, age_col = st.columns([1, 1.15], gap="large")
@@ -466,15 +465,15 @@ with tab_salary:
     salary_values = salary_values.dropna()
     median_salary = float(salary_values.median()) if not salary_values.empty else None
     salary_kpis = [
-        ("Highest Salary", format_currency(highest_salary(filtered_df), decimals=0), "🏆"),
-        ("Lowest Salary", format_currency(lowest_salary(filtered_df), decimals=0), "↘️"),
-        ("Average Salary", format_currency(average_salary(filtered_df), decimals=0), "💰"),
-        ("Median Salary", format_currency(median_salary, decimals=0), "⚖️"),
+        ("Highest Salary", format_currency(highest_salary(filtered_df), decimals=0)),
+        ("Lowest Salary", format_currency(lowest_salary(filtered_df), decimals=0)),
+        ("Average Salary", format_currency(average_salary(filtered_df), decimals=0)),
+        ("Median Salary", format_currency(median_salary, decimals=0)),
     ]
     salary_kpi_columns = st.columns(4)
-    for column, (label, value, icon) in zip(salary_kpi_columns, salary_kpis):
+    for column, (label, value) in zip(salary_kpi_columns, salary_kpis):
         with column:
-            kpi_card(label, value, icon=icon)
+            kpi_card(label, value)
 
     salary_chart_col, department_salary_col = st.columns([1.15, 0.85], gap="large")
     with salary_chart_col:
@@ -557,7 +556,7 @@ with tab_salary:
         ranked_rows = ranked_rows.iloc[0:0]
     if not ranked_rows.empty:
         leaderboard = pd.DataFrame({
-            "Rank": ["🥇 1", "🥈 2", "🥉 3", "4", "5"][:len(ranked_rows)],
+            "Rank": ["1", "2", "3", "4", "5"][:len(ranked_rows)],
             "Employee ID": (
                 ranked_rows["employee_id"].astype("string").fillna("Unknown").tolist()
                 if "employee_id" in ranked_rows
@@ -626,7 +625,6 @@ with tab_experience:
         kpi_card(
             "Average Years of Experience",
             f"{mean_experience:.1f} years" if mean_experience is not None else "—",
-            icon="🧭",
         )
 
     level_order = ["Entry", "Mid", "Senior", "Expert"]
@@ -733,7 +731,7 @@ with tab_experience:
         ranked_experience = ranked_experience.iloc[0:0]
     if not ranked_experience.empty:
         experience_leaderboard = pd.DataFrame({
-            "Rank": ["🥇 1", "🥈 2", "🥉 3", "4", "5"][:len(ranked_experience)],
+            "Rank": ["1", "2", "3", "4", "5"][:len(ranked_experience)],
             "Employee ID": (
                 ranked_experience["employee_id"].astype("string").fillna("Unknown").tolist()
                 if "employee_id" in ranked_experience
@@ -787,18 +785,17 @@ with tab_attrition:
 
     status_counts = stayed_vs_left(filtered_df).set_index("status")["employees"]
     attrition_kpis = [
-        ("Total Employees Who Left", f"{total_left(filtered_df):,}", "↗"),
-        ("Attrition Rate", rate_text, "⚑"),
-        ("Employees Stayed", f"{int(status_counts.get('Stayed', 0)):,}", "✓"),
+        ("Total Employees Who Left", f"{total_left(filtered_df):,}"),
+        ("Attrition Rate", rate_text),
+        ("Employees Stayed", f"{int(status_counts.get('Stayed', 0)):,}"),
     ]
     kpi_columns = st.columns(3)
-    for index, (column, (label, value, icon)) in enumerate(zip(kpi_columns, attrition_kpis)):
+    for index, (column, (label, value)) in enumerate(zip(kpi_columns, attrition_kpis)):
         with column:
             kpi_card(
                 label,
                 value,
                 delta=rate_status if index == 1 else None,
-                icon=icon,
                 value_tone=rate_tone if index == 1 else None,
                 delta_tone=rate_tone if index == 1 else None,
             )

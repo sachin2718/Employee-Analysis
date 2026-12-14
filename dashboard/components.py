@@ -13,7 +13,7 @@ def format_number(
     value: Any,
     format_type: str = "number",
     *,
-    currency_symbol: str = "$",
+    currency_symbol: str = "₹",
     decimals: int = 1,
 ) -> str:
     """Format a number as a grouped value, currency, compact K/M, or percent."""
@@ -91,7 +91,7 @@ def insight_box(text: str) -> None:
     )
 
 
-def format_currency(value: Any, currency_symbol: str = "$", decimals: int = 0) -> str:
+def format_currency(value: Any, currency_symbol: str = "₹", decimals: int = 0) -> str:
     """Convenience wrapper for standard currency formatting."""
     return format_number(value, "currency", currency_symbol=currency_symbol, decimals=decimals)
 
