@@ -46,6 +46,16 @@ streamlit run dashboard/app.py
 
 Upload a CSV or Excel file in the sidebar, or put exactly one supported file in `data/raw/`. Supported extensions are `.csv`, `.xlsx`, and `.xls`. The app recognizes common column aliases. If your source uses other names, set the relevant standard field in `COLUMN_NAME_MAPPING` in `src/config.py`.
 
+## Build a Windows executable
+
+On Windows, create the project virtual environment and install `requirements.txt`, then run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build_exe.ps1
+```
+
+The script installs PyInstaller into `.venv` if needed and builds an onedir package at `dist_rebuilt/EmployeeInsights/`. Run `EmployeeInsights.exe` from that folder and keep the entire folder together when sharing it. The app opens in a browser and accepts a CSV or Excel upload. The build needs network access the first time if PyInstaller is not already installed.
+
 ## Data dictionary
 
 The cleaner requires the seven core fields below. `employee_id` and a name field are optional. The dashboard uses employee IDs in leaderboards when present and does not show employee names.

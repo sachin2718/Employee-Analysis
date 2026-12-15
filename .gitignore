@@ -4,4 +4,10 @@ data/
 # Python environments and cache
 venv/
 .venv/
+build/
+dist/
+dist_rebuilt/
+*.spec
+EmployeeInsights-Windows/
+EmployeeInsights-Windows.zip
 __pycache__/
